@@ -466,6 +466,36 @@
             </div>
           </div>
 
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-amber-50/70 p-2.5 rounded-2xl border border-amber-200/80">
+            <span class="text-xs font-bold text-slate-700">📐 Mode Foto:</span>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-capture-mode="auto"
+                onclick="selectCaptureMode('auto')"
+                class="cute-btn-press capture-mode-btn px-2.5 py-1 rounded-xl border border-pink-500 bg-pink-100 text-pink-700 text-xs font-bold transition"
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                data-capture-mode="portrait"
+                onclick="selectCaptureMode('portrait')"
+                class="cute-btn-press capture-mode-btn px-2.5 py-1 rounded-xl border border-amber-200 bg-white text-slate-700 text-xs font-semibold transition"
+              >
+                📱 Portrait
+              </button>
+              <button
+                type="button"
+                data-capture-mode="landscape"
+                onclick="selectCaptureMode('landscape')"
+                class="cute-btn-press capture-mode-btn px-2.5 py-1 rounded-xl border border-amber-200 bg-white text-slate-700 text-xs font-semibold transition"
+              >
+                🖼️ Landscape
+              </button>
+            </div>
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <button
@@ -1438,13 +1468,13 @@ Poin seru:
       hasSelectedGoal: false,
       activeTab: 'scan',
       selectedFilter: 'auto',
+      captureMode: 'auto', // 'auto' | 'portrait' | 'landscape'
       scanPostOptions: {
         enhance: true,
         removeShadow: true,
         autoDeskew: true
       },
-      scanPages: [], // { id, name, rawDataUrl, processedDataUrl, filter, enhance, removeShadow, autoDeskew, deskewAngle, rotation, width, height }
-      cameraStream: null,
+      scanPages: [], // { id, name, rawDataUrl, processedDataUrl, filter, captureMode, enhance, removeShadow, autoDeskew, deskewAngle, rotation, width, height }
       facingMode: 'environment',
       photoItems: [], // { id, originalFile, originalName, originalSize, originalType, isHeic, previewSrc, status, errorMsg, convertedBlob, convertedUrl, convertedSize, convertedName, convertedWidth, convertedHeight }
       activeConverterTool: 'pdf-to-img',
@@ -2205,6 +2235,141 @@ Poin seru:
     // -----------------------------------------------------------------------
     // Shared Media & File Utilities
     // -----------------------------------------------------------------------
+    function updateCameraButtons(isActive) {
+      const startBtn = document.getElementById('btnStartCamera');
+      const stopBtn = document.getElementById('btnStopCamera');
+      const captureBtn = document.getElementById('btnCaptureScan');
+      const videoEl = document.getElementById('cameraVideo');
+      const placeholderEl = document.getElementById('cameraPlaceholder');
+
+      if (startBtn) startBtn.classList.toggle('hidden', Boolean(isActive));
+      if (stopBtn) stopBtn.classList.toggle('hidden', !isActive);
+      if (captureBtn) captureBtn.disabled = !isActive;
+      if (videoEl) videoEl.classList.toggle('hidden', !isActive);
+      if (placeholderEl) placeholderEl.classList.toggle('hidden', Boolean(isActive));
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Kamera tidak didukung di browser ini. Coba unggah gambar dari galeri ya.', 'warning');
+        return;
+      }
+
+      stopCamera();
+      const mode = appState.captureMode || 'auto';
+      const videoConstraints = {
+        facingMode: { ideal: appState.facingMode || 'environment' }
+      };
+
+      if (mode === 'portrait') {
+        videoConstraints.width = { ideal: 1080 };
+        videoConstraints.height = { ideal: 1440 };
+      } else if (mode === 'landscape') {
+        videoConstraints.width = { ideal: 1440 };
+        videoConstraints.height = { ideal: 1080 };
+      } else {
+        videoConstraints.width = { ideal: 1280 };
+        videoConstraints.height = { ideal: 960 };
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: false
+        });
+        appState.cameraStream = stream;
+
+        const videoEl = document.getElementById('cameraVideo');
+        if (videoEl) {
+          videoEl.srcObject = stream;
+          await videoEl.play().catch(() => {});
+        }
+        updateCameraButtons(true);
+        showToast('Kamera aktif! Arahkan ke dokumen lalu klik Ambil Foto Scan.', 'success');
+      } catch (err) {
+        console.error(err);
+        updateCameraButtons(false);
+        showToast('Izin kamera ditolak atau kamera tidak tersedia.', 'error');
+      }
+    }
+
+    async function switchCameraFacing() {
+      appState.facingMode = appState.facingMode === 'environment' ? 'user' : 'environment';
+      if (appState.cameraStream) {
+        await startCamera();
+      } else {
+        showToast(
+          `Kamera dialihkan ke ${appState.facingMode === 'environment' ? 'belakang' : 'depan'}.`,
+          'info'
+        );
+      }
+    }
+
+    async function captureScanFromCamera() {
+      const videoEl = document.getElementById('cameraVideo');
+      if (!appState.cameraStream || !videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+        showToast('Kamera belum siap mengambil gambar.', 'warning');
+        return;
+      }
+
+      setLoading(true, 'Memproses foto scan...', 'Menyelaraskan orientasi & filter');
+      try {
+        const vw = videoEl.videoWidth;
+        const vh = videoEl.videoHeight;
+        const canvas = document.createElement('canvas');
+        canvas.width = vw;
+        canvas.height = vh;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(videoEl, 0, 0, vw, vh);
+
+        const rawDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        await addScanDataUrl(rawDataUrl, `scan-${stamp}.jpg`);
+        showToast('Halaman scan berhasil ditambahkan!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal mengambil foto dari kamera.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function handleScanUpload(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      if (!files.length) return;
+
+      setLoading(true, 'Memproses gambar scan...', `${files.length} file`);
+      try {
+        for (const file of files) {
+          let dataUrl = '';
+          if (isHeicFile(file)) {
+            if (typeof window.heic2any !== 'function') {
+              showToast(`Decoder HEIC belum siap untuk ${file.name}.`, 'warning');
+              continue;
+            }
+            const decoded = await window.heic2any({
+              blob: file,
+              toType: 'image/jpeg',
+              quality: 0.92
+            });
+            const decodedBlob = Array.isArray(decoded) ? decoded[0] : decoded;
+            dataUrl = await readFileAsDataUrl(decodedBlob);
+          } else {
+            dataUrl = await readFileAsDataUrl(file);
+          }
+
+          await addScanDataUrl(dataUrl, file.name || 'scan-upload.jpg');
+        }
+        showToast(`${files.length} halaman scan berhasil ditambahkan!`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal memproses gambar yang diunggah.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
     function stopCamera() {
       if (appState.cameraStream) {
         appState.cameraStream.getTracks().forEach((track) => {
@@ -2229,41 +2394,41 @@ Poin seru:
         reader.readAsDataURL(file);
       });
     }
-
-    function loadImageElement(src) {
-      return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error('Gagal memuat elemen gambar.'));
-        img.src = src;
-      });
-    }
-
-    function triggerBlobDownload(blob, filename) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => {
-        try {
-          URL.revokeObjectURL(url);
-        } catch (_) {}
-      }, 4000);
-    }
-
-    async function applyScanFilterToDataUrl(rawDataUrl, filterKey = 'auto', rotation = 0, postOpts = null) {
+    async function applyScanFilterToDataUrl(rawDataUrl, filterKey = 'auto', rotation = 0, postOpts = null, captureMode = 'auto') {
       const opts = postOpts || appState.scanPostOptions || {
         enhance: true,
         removeShadow: true,
         autoDeskew: true
       };
       const img = await loadImageElement(rawDataUrl);
-      const natW = img.naturalWidth || img.width || 1200;
-      const natH = img.naturalHeight || img.height || 1600;
+      let natW = img.naturalWidth || img.width || 1200;
+      let natH = img.naturalHeight || img.height || 1600;
+
+      // Sesuaikan orientasi foto berdasarkan mode pengambilan ('portrait' | 'landscape' | 'auto')
+      const modeCanvas = document.createElement('canvas');
+      let modeCtx = modeCanvas.getContext('2d');
+      if (captureMode === 'portrait' && natW > natH) {
+        modeCanvas.width = natH;
+        modeCanvas.height = natW;
+        modeCtx.translate(modeCanvas.width / 2, modeCanvas.height / 2);
+        modeCtx.rotate(Math.PI / 2);
+        modeCtx.drawImage(img, -natW / 2, -natH / 2, natW, natH);
+        natW = modeCanvas.width;
+        natH = modeCanvas.height;
+      } else if (captureMode === 'landscape' && natH > natW) {
+        modeCanvas.width = natH;
+        modeCanvas.height = natW;
+        modeCtx.translate(modeCanvas.width / 2, modeCanvas.height / 2);
+        modeCtx.rotate(-Math.PI / 2);
+        modeCtx.drawImage(img, -natW / 2, -natH / 2, natW, natH);
+        natW = modeCanvas.width;
+        natH = modeCanvas.height;
+      } else {
+        modeCanvas.width = natW;
+        modeCanvas.height = natH;
+        modeCtx.drawImage(img, 0, 0, natW, natH);
+      }
+
       const normRot = ((rotation % 360) + 360) % 360;
       const swapDims = normRot === 90 || normRot === 270;
 
@@ -2281,28 +2446,30 @@ Poin seru:
       baseCtx.save();
       baseCtx.translate(baseW / 2, baseH / 2);
       baseCtx.rotate((normRot * Math.PI) / 180);
-      baseCtx.drawImage(img, -natW / 2, -natH / 2, natW, natH);
+      baseCtx.drawImage(modeCanvas, -natW / 2, -natH / 2, natW, natH);
       baseCtx.restore();
 
-      // 2. Pelurus otomatis (Auto-Deskew) berbasis deteksi kemiringan tepi dokumen
+      // 2. Pelurus otomatis presisi (Coarse-to-Fine Deskew hingga 0.1°)
       let detectedSkewDeg = 0;
       let workCanvas = baseCanvas;
       if (opts.autoDeskew) {
         detectedSkewDeg = detectDocumentSkewAngle(baseCanvas);
-        if (Math.abs(detectedSkewDeg) >= 0.35) {
+        if (Math.abs(detectedSkewDeg) >= 0.15) {
           workCanvas = rotateCanvasWithCrop(baseCanvas, detectedSkewDeg);
         }
       }
 
+      // 3. Siapkan canvas akhir dan hapus bayangan jika aktif
       const outW = workCanvas.width;
       const outH = workCanvas.height;
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
       const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
       ctx.drawImage(workCanvas, 0, 0, outW, outH);
 
-      // 3. Penghilang bayangan (Shadow Removal via estimasi latar belakang blok)
       if (opts.removeShadow) {
         removeCanvasShadows(ctx, outW, outH);
       }
@@ -2356,9 +2523,9 @@ Poin seru:
       };
     }
 
-    // Estimasi sudut kemiringan (-12° s/d +12°) menggunakan varians proyeksi baris pada berbagai sudut
+    // Estimasi sudut kemiringan presisi (-15° s/d +15°, langkah kasar 1° lalu halus 0.1°)
     function detectDocumentSkewAngle(sourceCanvas) {
-      const sampleMax = 360;
+      const sampleMax = 440;
       const sw = sourceCanvas.width;
       const sh = sourceCanvas.height;
       if (sw < 20 || sh < 20) return 0;
@@ -2374,29 +2541,32 @@ Poin seru:
       sctx.drawImage(sourceCanvas, 0, 0, w, h);
       const imgData = sctx.getImageData(0, 0, w, h).data;
 
-      // Hitung peta gradien vertikal / tepi gelap (teks & garis kertas)
+      // Peta luminansi & gradien tepi teks/garis dokumen
+      const lumMap = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        lumMap[i] = 0.299 * imgData[i * 4] + 0.587 * imgData[i * 4 + 1] + 0.114 * imgData[i * 4 + 2];
+      }
+
       const edge = new Float32Array(w * h);
       for (let y = 1; y < h - 1; y++) {
         for (let x = 1; x < w - 1; x++) {
           const idx = y * w + x;
-          const pTop = (y - 1) * w + x;
-          const pBot = (y + 1) * w + x;
-          const lumTop = 0.299 * imgData[pTop * 4] + 0.587 * imgData[pTop * 4 + 1] + 0.114 * imgData[pTop * 4 + 2];
-          const lumBot = 0.299 * imgData[pBot * 4] + 0.587 * imgData[pBot * 4 + 1] + 0.114 * imgData[pBot * 4 + 2];
-          edge[idx] = Math.abs(lumBot - lumTop);
+          const dy = Math.abs(lumMap[(y + 1) * w + x] - lumMap[(y - 1) * w + x]);
+          const dx = Math.abs(lumMap[y * w + (x + 1)] - lumMap[y * w + (x - 1)]);
+          // Fokuskan pada tepi horizontal (baris teks) dengan bobot kontras tinggi
+          edge[idx] = dy * 1.15 + dx * 0.25;
         }
       }
 
-      let bestAngle = 0;
-      let bestScore = -1;
       const cx = w / 2;
       const cy = h / 2;
 
-      for (let deg = -12; deg <= 12; deg += 0.5) {
+      const scoreAngle = (deg) => {
         const rad = (deg * Math.PI) / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
         const rowSums = new Float64Array(h);
+        const rowCounts = new Int32Array(h);
 
         for (let y = 0; y < h; y++) {
           const dy = y - cy;
@@ -2406,28 +2576,56 @@ Poin seru:
             const sy = Math.round(cy + dx * sin + dy * cos);
             if (sx >= 0 && sx < w && sy >= 0 && sy < h) {
               rowSums[y] += edge[sy * w + sx];
+              rowCounts[y]++;
             }
           }
         }
 
+        const normRows = new Float64Array(h);
         let mean = 0;
-        for (let y = 0; y < h; y++) mean += rowSums[y];
+        for (let y = 0; y < h; y++) {
+          normRows[y] = rowCounts[y] > 0 ? rowSums[y] / rowCounts[y] : 0;
+          mean += normRows[y];
+        }
         mean /= h;
 
         let variance = 0;
+        let peakEnergy = 0;
         for (let y = 0; y < h; y++) {
-          const diff = rowSums[y] - mean;
+          const diff = normRows[y] - mean;
           variance += diff * diff;
+          if (normRows[y] > mean * 1.35) {
+            peakEnergy += normRows[y] - mean;
+          }
         }
         variance /= h;
+        return variance + (peakEnergy / h) * 0.5;
+      };
 
-        if (variance > bestScore) {
-          bestScore = variance;
-          bestAngle = deg;
+      // Tahap 1: Pencarian kasar (-15° s/d +15° per 1°)
+      let coarseAngle = 0;
+      let bestScore = -1;
+      for (let deg = -15; deg <= 15; deg += 1) {
+        const sc = scoreAngle(deg);
+        if (sc > bestScore) {
+          bestScore = sc;
+          coarseAngle = deg;
         }
       }
 
-      return bestAngle;
+      // Tahap 2: Penyempurnaan presisi halus (±1.5° dengan resolusi 0.1°)
+      let fineAngle = coarseAngle;
+      for (let offset = -15; offset <= 15; offset += 1) {
+        const candidate = Number((coarseAngle + offset * 0.1).toFixed(1));
+        if (candidate < -15 || candidate > 15) continue;
+        const sc = scoreAngle(candidate);
+        if (sc > bestScore) {
+          bestScore = sc;
+          fineAngle = candidate;
+        }
+      }
+
+      return fineAngle;
     }
 
     // Rotasi sudut kecil dengan zoom ringan agar pinggiran tidak kosong
@@ -2576,11 +2774,17 @@ Poin seru:
             page.enhance = appState.scanPostOptions.enhance;
             page.removeShadow = appState.scanPostOptions.removeShadow;
             page.autoDeskew = appState.scanPostOptions.autoDeskew;
-            const res = await applyScanFilterToDataUrl(page.rawDataUrl, page.filter, page.rotation, {
-              enhance: page.enhance,
-              removeShadow: page.removeShadow,
-              autoDeskew: page.autoDeskew
-            });
+            const res = await applyScanFilterToDataUrl(
+              page.rawDataUrl,
+              page.filter,
+              page.rotation,
+              {
+                enhance: page.enhance,
+                removeShadow: page.removeShadow,
+                autoDeskew: page.autoDeskew
+              },
+              page.captureMode || appState.captureMode || 'auto'
+            );
             page.processedDataUrl = res.processedDataUrl;
             page.width = res.width;
             page.height = res.height;
@@ -2601,11 +2805,17 @@ Poin seru:
 
       setLoading(true, 'Memperbarui halaman scan...', `Halaman ${index + 1}`);
       try {
-        const res = await applyScanFilterToDataUrl(page.rawDataUrl, page.filter, page.rotation, {
-          enhance: Boolean(page.enhance),
-          removeShadow: Boolean(page.removeShadow),
-          autoDeskew: Boolean(page.autoDeskew)
-        });
+        const res = await applyScanFilterToDataUrl(
+          page.rawDataUrl,
+          page.filter,
+          page.rotation,
+          {
+            enhance: Boolean(page.enhance),
+            removeShadow: Boolean(page.removeShadow),
+            autoDeskew: Boolean(page.autoDeskew)
+          },
+          page.captureMode || appState.captureMode || 'auto'
+        );
         page.processedDataUrl = res.processedDataUrl;
         page.width = res.width;
         page.height = res.height;
@@ -2637,12 +2847,17 @@ Poin seru:
       container.innerHTML = appState.scanPages
         .map((page, idx) => {
           const filterName = FILTER_LABELS[page.filter] || 'Auto Tajam';
-          const skewTag = page.autoDeskew && Math.abs(page.deskewAngle || 0) >= 0.35 ? ` (${page.deskewAngle > 0 ? '+' : ''}${page.deskewAngle}°)` : '';
+          const skewTag = page.autoDeskew && Math.abs(page.deskewAngle || 0) >= 0.15 ? ` (${page.deskewAngle > 0 ? '+' : ''}${page.deskewAngle}°)` : '';
+          const modeLabel = page.captureMode === 'portrait' ? 'Portrait' : page.captureMode === 'landscape' ? 'Landscape' : 'Auto';
           return `
             <div class="rounded-2xl border border-amber-200 bg-amber-50/40 p-3 flex flex-col justify-between gap-2.5">
               <div>
-                <div class="aspect-[3/4] rounded-xl overflow-hidden bg-white border border-amber-100 mb-2 cursor-pointer" onclick="openPreviewModal('Halaman ${idx + 1}', '${escapeHtml(page.name)} • ${escapeHtml(filterName)}', '${page.processedDataUrl}')">
+                <div class="aspect-[3/4] rounded-xl overflow-hidden bg-white border border-amber-100 mb-2 cursor-pointer" onclick="openPreviewModal('Halaman ${idx + 1}', '${escapeHtml(page.name)} • ${escapeHtml(filterName)} • ${escapeHtml(modeLabel)}', '${page.processedDataUrl}')">
                   <img src="${page.processedDataUrl}" alt="Halaman ${idx + 1}" class="w-full h-full object-contain" />
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold text-slate-900">Hal. ${idx + 1}</span>
+                  <span class="text-slate-500">${escapeHtml(filterName)} • ${escapeHtml(modeLabel)}</span>
                 </div>
                 <div class="flex items-center justify-between text-xs">
                   <span class="font-bold text-slate-900">Hal. ${idx + 1}</span>
@@ -2678,11 +2893,17 @@ Poin seru:
       const page = appState.scanPages[index];
       if (!page) return;
       page.rotation = ((page.rotation || 0) + deltaDeg) % 360;
-      const res = await applyScanFilterToDataUrl(page.rawDataUrl, page.filter, page.rotation, {
-        enhance: Boolean(page.enhance),
-        removeShadow: Boolean(page.removeShadow),
-        autoDeskew: Boolean(page.autoDeskew)
-      });
+      const res = await applyScanFilterToDataUrl(
+        page.rawDataUrl,
+        page.filter,
+        page.rotation,
+        {
+          enhance: Boolean(page.enhance),
+          removeShadow: Boolean(page.removeShadow),
+          autoDeskew: Boolean(page.autoDeskew)
+        },
+        page.captureMode || appState.captureMode || 'auto'
+      );
       page.processedDataUrl = res.processedDataUrl;
       page.width = res.width;
       page.height = res.height;
@@ -2720,69 +2941,32 @@ Poin seru:
       });
     }
 
-    function updateCameraButtons(active) {
-      const startBtn = document.getElementById('btnStartCamera');
-      const stopBtn = document.getElementById('btnStopCamera');
-      const capBtn = document.getElementById('btnCaptureScan');
-      const videoEl = document.getElementById('cameraVideo');
-      const placeholderEl = document.getElementById('cameraPlaceholder');
-
-      if (startBtn) startBtn.classList.toggle('hidden', active);
-      if (stopBtn) stopBtn.classList.toggle('hidden', !active);
-      if (capBtn) capBtn.disabled = !active;
-      if (videoEl) videoEl.classList.toggle('hidden', !active);
-      if (placeholderEl) placeholderEl.classList.toggle('hidden', active);
-    }
-
-    async function startCamera() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast('Kamera tidak didukung di browser ini. Gunakan tombol Unggah Gambar.', 'warning');
-        return;
-      }
-      stopCamera();
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: appState.facingMode },
-          audio: false
-        });
-        appState.cameraStream = stream;
-        const videoEl = document.getElementById('cameraVideo');
-        if (videoEl) {
-          videoEl.srcObject = stream;
-          await videoEl.play().catch(() => {});
-        }
-        updateCameraButtons(true);
-        showToast('Kamera aktif.', 'success');
-      } catch (err) {
-        console.error(err);
-        updateCameraButtons(false);
-        showToast('Tidak dapat mengakses kamera. Periksa izin kamera browser.', 'error');
-      }
-    }
-
-    async function switchCameraFacing() {
-      appState.facingMode = appState.facingMode === 'environment' ? 'user' : 'environment';
-      if (appState.cameraStream) {
-        await startCamera();
-      } else {
-        showToast(`Mode kamera diatur ke ${appState.facingMode === 'environment' ? 'belakang' : 'depan'}.`, 'info');
-      }
+    function selectCaptureMode(mode) {
+      appState.captureMode = ['auto', 'portrait', 'landscape'].includes(mode) ? mode : 'auto';
+      document.querySelectorAll('.capture-mode-btn').forEach((btn) => {
+        const active = btn.dataset.captureMode === appState.captureMode;
+        btn.className = active
+          ? 'cute-btn-press capture-mode-btn px-2.5 py-1 rounded-xl border border-pink-500 bg-pink-100 text-pink-700 text-xs font-bold transition'
+          : 'cute-btn-press capture-mode-btn px-2.5 py-1 rounded-xl border border-amber-200 bg-white text-slate-700 text-xs font-semibold transition';
+      });
     }
 
     async function addScanDataUrl(rawDataUrl, name = 'scan-dokumen.jpg') {
       const filter = appState.selectedFilter || 'auto';
+      const captureMode = appState.captureMode || 'auto';
       const opts = appState.scanPostOptions || {
         enhance: true,
         removeShadow: true,
         autoDeskew: true
       };
-      const processed = await applyScanFilterToDataUrl(rawDataUrl, filter, 0, opts);
+      const processed = await applyScanFilterToDataUrl(rawDataUrl, filter, 0, opts, captureMode);
       appState.scanPages.push({
         id: 'scan_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
         name,
         rawDataUrl,
         processedDataUrl: processed.processedDataUrl,
         filter,
+        captureMode,
         enhance: Boolean(opts.enhance),
         removeShadow: Boolean(opts.removeShadow),
         autoDeskew: Boolean(opts.autoDeskew),
@@ -2793,850 +2977,6 @@ Poin seru:
       });
       renderScanPages();
     }
-
-    async function captureScanFromCamera() {
-      const videoEl = document.getElementById('cameraVideo');
-      if (!videoEl || !appState.cameraStream || !videoEl.videoWidth) {
-        showToast('Kamera belum siap mengambil gambar.', 'warning');
-        return;
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = videoEl.videoWidth;
-      canvas.height = videoEl.videoHeight;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-      const rawDataUrl = canvas.toDataURL('image/jpeg', 0.94);
-
-      setLoading(true, 'Memproses hasil scan kamera...', 'Menerapkan filter');
-      try {
-        await addScanDataUrl(rawDataUrl, `kamera-${appState.scanPages.length + 1}.jpg`);
-        showToast('Halaman scan ditambahkan dari kamera.', 'success');
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    async function handleScanUpload(event) {
-      const files = Array.from(event.target.files || []);
-      event.target.value = '';
-      if (!files.length) return;
-
-      setLoading(true, 'Memproses gambar scan...', `${files.length} file`);
-      try {
-        for (const file of files) {
-          if (!file.type.startsWith('image/')) continue;
-          const dataUrl = await readFileAsDataUrl(file);
-          await addScanDataUrl(dataUrl, file.name);
-        }
-        showToast(`${files.length} halaman scan ditambahkan.`, 'success');
-      } catch (err) {
-        console.error(err);
-        showToast('Gagal memproses gambar scan.', 'error');
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    async function exportScanPagesToPdf() {
-      if (!appState.scanPages.length) {
-        showToast('Tambahkan minimal 1 halaman scan terlebih dahulu.', 'warning');
-        return;
-      }
-      const filename = sanitizeFilename(document.getElementById('scanPdfFilename')?.value, 'dokumen-scan') + '.pdf';
-      const pageSize = document.getElementById('scanPdfPageSize')?.value || 'a4';
-      const orientation = document.getElementById('scanPdfOrientation')?.value || 'portrait';
-
-      setLoading(true, 'Mengekspor PDF hasil scan...', `${appState.scanPages.length} halaman`);
-      try {
-        const blob = await buildPdfBlobFromImages(appState.scanPages, { pageSize, orientation, margin: 'small' });
-        triggerBlobDownload(blob, filename);
-        addToSessionHistory(`Scan ke PDF (${appState.scanPages.length} hal.)`, pageSize.toUpperCase(), blob, filename);
-        showToast(`Berhasil mengunduh ${filename}`, 'success');
-      } catch (err) {
-        console.error(err);
-        showToast('Gagal mengekspor PDF hasil scan.', 'error');
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    async function buildPdfBlobFromImages(pages, options = {}) {
-      const { jsPDF } = window.jspdf;
-      const pageSize = options.pageSize || 'a4';
-      const orientation = options.orientation || 'portrait';
-      const marginMm = options.margin === 'none' ? 0 : 8;
-
-      let pdf = null;
-      for (let i = 0; i < pages.length; i++) {
-        const page = pages[i];
-        const imgData = page.processedDataUrl || page.dataUrl;
-        const imgEl = await loadImageElement(imgData);
-        const pxW = imgEl.naturalWidth || imgEl.width || 1000;
-        const pxH = imgEl.naturalHeight || imgEl.height || 1400;
-
-        if (i === 0) {
-          if (pageSize === 'fit') {
-            const wMm = Math.max(40, (pxW * 25.4) / 96);
-            const hMm = Math.max(40, (pxH * 25.4) / 96);
-            pdf = new jsPDF({
-              orientation: wMm > hMm ? 'landscape' : 'portrait',
-              unit: 'mm',
-              format: [wMm, hMm]
-            });
-          } else {
-            pdf = new jsPDF({
-              orientation,
-              unit: 'mm',
-              format: pageSize
-            });
-          }
-        } else {
-          if (pageSize === 'fit') {
-            const wMm = Math.max(40, (pxW * 25.4) / 96);
-            const hMm = Math.max(40, (pxH * 25.4) / 96);
-            pdf.addPage([wMm, hMm], wMm > hMm ? 'landscape' : 'portrait');
-          } else {
-            pdf.addPage(pageSize, orientation);
-          }
-        }
-
-        const pdfW = pdf.internal.pageSize.getWidth();
-        const pdfH = pdf.internal.pageSize.getHeight();
-        const availW = Math.max(10, pdfW - marginMm * 2);
-        const availH = Math.max(10, pdfH - marginMm * 2);
-
-        const ratio = Math.min(availW / pxW, availH / pxH);
-        const drawW = pxW * ratio;
-        const drawH = pxH * ratio;
-        const offsetX = (pdfW - drawW) / 2;
-        const offsetY = (pdfH - drawH) / 2;
-
-        const fmt = imgData.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-        pdf.addImage(imgData, fmt, offsetX, offsetY, drawW, drawH, undefined, 'FAST');
-      }
-
-      return pdf.output('blob');
-    }
-
-    // -----------------------------------------------------------------------
-    // TAB 2: CONVERTER FOTO (TERMASUK HEIC / HEIF)
-    // -----------------------------------------------------------------------
-    function formatFileSizeBytes(bytes) {
-      const b = Number(bytes || 0);
-      if (b < 1024) return `${b} B`;
-      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-      return `${(b / (1024 * 1024)).toFixed(2)} MB`;
-    }
-
-    function getMimeExtension(mime) {
-      if (mime === 'image/png') return 'png';
-      if (mime === 'image/webp') return 'webp';
-      return 'jpg';
-    }
-
-    function isHeicFile(file) {
-      const name = String(file?.name || '').toLowerCase();
-      const type = String(file?.type || '').toLowerCase();
-      return (
-        name.endsWith('.heic') ||
-        name.endsWith('.heif') ||
-        type === 'image/heic' ||
-        type === 'image/heif' ||
-        type === 'image/heic-sequence' ||
-        type === 'image/heif-sequence'
-      );
-    }
-
-    async function ensureHeic2AnyLoaded() {
-      if (typeof window.heic2any === 'function') return window.heic2any;
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://unpkg.com/heic2any@0.0.4/dist/heic2any.min.js';
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('Gagal memuat library decoder HEIC/HEIF.'));
-        document.head.appendChild(script);
-      });
-      if (typeof window.heic2any !== 'function') {
-        throw new Error('Decoder HEIC/HEIF tidak tersedia di browser ini.');
-      }
-      return window.heic2any;
-    }
-
-    async function decodeFileToImageSource(file) {
-      if (isHeicFile(file)) {
-        const heic2any = await ensureHeic2AnyLoaded();
-        const converted = await heic2any({
-          blob: file,
-          toType: 'image/jpeg',
-          quality: 0.92
-        });
-        const decodedBlob = Array.isArray(converted) ? converted[0] : converted;
-        if (!decodedBlob) {
-          throw new Error('Hasil decoding HEIC kosong.');
-        }
-        const url = URL.createObjectURL(decodedBlob);
-        return { src: url, revokeAfterLoad: true };
-      }
-      const dataUrl = await readFileAsDataUrl(file);
-      return { src: dataUrl, revokeAfterLoad: false };
-    }
-
-    function updatePhotoQualityLabel() {
-      const slider = document.getElementById('photoQualitySlider');
-      const label = document.getElementById('photoQualityValue');
-      const fmt = document.getElementById('photoTargetFormat')?.value || 'image/jpeg';
-      const pngHint = document.getElementById('photoPngQualityHint');
-      if (slider && label) {
-        label.textContent = `${slider.value}%`;
-      }
-      if (pngHint) {
-        pngHint.classList.toggle('hidden', fmt !== 'image/png');
-      }
-    }
-
-    function handlePhotoDragOver(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('photoDropzone')?.classList.add('border-indigo-600', 'bg-indigo-50/40');
-    }
-
-    function handlePhotoDragLeave(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('photoDropzone')?.classList.remove('border-indigo-600', 'bg-indigo-50/40');
-    }
-
-    async function handlePhotoDrop(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('photoDropzone')?.classList.remove('border-indigo-600', 'bg-indigo-50/40');
-      const files = Array.from(event.dataTransfer?.files || []);
-      if (files.length) {
-        await enqueuePhotoFiles(files);
-      }
-    }
-
-    async function handlePhotoConverterUpload(event) {
-      const files = Array.from(event.target.files || []);
-      event.target.value = '';
-      if (files.length) {
-        await enqueuePhotoFiles(files);
-      }
-    }
-
-    async function enqueuePhotoFiles(files) {
-      const validFiles = files.filter((f) => isHeicFile(f) || String(f.type || '').startsWith('image/'));
-      if (!validFiles.length) {
-        showToast('Pilih file foto yang valid (HEIC, HEIF, JPG, PNG, WEBP, dll.).', 'warning');
-        return;
-      }
-
-      setLoading(true, 'Memuat foto ke converter...', `${validFiles.length} file`);
-      let addedCount = 0;
-
-      for (const file of validFiles) {
-        const id = 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-        const heicFlag = isHeicFile(file);
-        try {
-          const decoded = await decodeFileToImageSource(file);
-          const imgEl = await loadImageElement(decoded.src);
-          const previewCanvas = document.createElement('canvas');
-          const maxThumb = 480;
-          const natW = imgEl.naturalWidth || imgEl.width || 600;
-          const natH = imgEl.naturalHeight || imgEl.height || 600;
-          const scale = Math.min(1, maxThumb / Math.max(natW, natH));
-          previewCanvas.width = Math.max(1, Math.round(natW * scale));
-          previewCanvas.height = Math.max(1, Math.round(natH * scale));
-          previewCanvas.getContext('2d').drawImage(imgEl, 0, 0, previewCanvas.width, previewCanvas.height);
-          const previewSrc = previewCanvas.toDataURL('image/jpeg', 0.85);
-
-          if (decoded.revokeAfterLoad) {
-            try {
-              URL.revokeObjectURL(decoded.src);
-            } catch (_) {}
-          }
-
-          appState.photoItems.push({
-            id,
-            originalFile: file,
-            originalName: file.name,
-            originalSize: file.size,
-            originalType: file.type || (heicFlag ? 'image/heic' : 'image/*'),
-            isHeic: heicFlag,
-            previewSrc,
-            status: 'pending',
-            errorMsg: '',
-            convertedBlob: null,
-            convertedUrl: '',
-            convertedSize: 0,
-            convertedName: '',
-            convertedWidth: 0,
-            convertedHeight: 0
-          });
-          addedCount++;
-        } catch (err) {
-          console.error(err);
-          appState.photoItems.push({
-            id,
-            originalFile: file,
-            originalName: file.name,
-            originalSize: file.size,
-            originalType: file.type || (heicFlag ? 'image/heic' : 'image/*'),
-            isHeic: heicFlag,
-            previewSrc: '',
-            status: 'error',
-            errorMsg: err?.message || 'Gagal membaca/mendekode file foto.',
-            convertedBlob: null,
-            convertedUrl: '',
-            convertedSize: 0,
-            convertedName: '',
-            convertedWidth: 0,
-            convertedHeight: 0
-          });
-          addedCount++;
-        }
-      }
-
-      renderPhotoConverterList();
-      setLoading(false);
-
-      if (addedCount > 0) {
-        showToast(`${addedCount} foto ditambahkan ke antrean. Mengonversi...`, 'info');
-        await convertAllPhotosInQueue();
-      }
-    }
-
-    async function convertSinglePhotoItem(item) {
-      if (!item || !item.originalFile) return;
-      const targetMime = document.getElementById('photoTargetFormat')?.value || 'image/jpeg';
-      const maxWidth = parseInt(document.getElementById('photoMaxWidth')?.value || '0', 10) || 0;
-      const sliderQuality = Math.min(1, Math.max(0.1, (parseInt(document.getElementById('photoQualitySlider')?.value || '85', 10) || 85) / 100));
-      const targetMaxKbRaw = document.getElementById('photoTargetMaxKb')?.value || '';
-      const targetMaxBytes = targetMaxKbRaw ? Math.max(10240, parseFloat(targetMaxKbRaw) * 1024) : 0;
-
-      item.status = 'processing';
-      item.errorMsg = '';
-
-      let decoded = null;
-      try {
-        decoded = await decodeFileToImageSource(item.originalFile);
-        const imgEl = await loadImageElement(decoded.src);
-        const natW = imgEl.naturalWidth || imgEl.width || 1000;
-        const natH = imgEl.naturalHeight || imgEl.height || 1000;
-
-        let outW = natW;
-        let outH = natH;
-        if (maxWidth > 0 && natW > maxWidth) {
-          outW = maxWidth;
-          outH = Math.max(1, Math.round((natH * maxWidth) / natW));
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = outW;
-        canvas.height = outH;
-        const ctx = canvas.getContext('2d');
-
-        if (targetMime === 'image/jpeg') {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, outW, outH);
-        }
-        ctx.drawImage(imgEl, 0, 0, outW, outH);
-
-        const toBlobAsync = (q) =>
-          new Promise((resolve) => {
-            if (targetMime === 'image/png') {
-              canvas.toBlob((b) => resolve(b), targetMime);
-            } else {
-              canvas.toBlob((b) => resolve(b), targetMime, q);
-            }
-          });
-
-        let blob = await toBlobAsync(sliderQuality);
-        if (!blob) {
-          throw new Error('Browser gagal membuat blob gambar hasil konversi.');
-        }
-
-        // Penyesuaian kualitas otomatis jika batas ukuran KB diisi dan format mendukung kualitas
-        if (targetMaxBytes > 0 && targetMime !== 'image/png' && blob.size > targetMaxBytes) {
-          let low = 0.1;
-          let high = sliderQuality;
-          let bestBlob = blob;
-          for (let step = 0; step < 6; step++) {
-            const mid = (low + high) / 2;
-            const candidate = await toBlobAsync(mid);
-            if (candidate && candidate.size <= targetMaxBytes) {
-              bestBlob = candidate;
-              low = mid;
-            } else {
-              high = mid;
-            }
-          }
-          blob = bestBlob;
-        }
-
-        if (item.convertedUrl) {
-          try {
-            URL.revokeObjectURL(item.convertedUrl);
-          } catch (_) {}
-        }
-
-        const ext = getMimeExtension(targetMime);
-        const baseName = sanitizeFilename(item.originalName.replace(/\.[^/.]+$/, ''), 'foto');
-        item.convertedBlob = blob;
-        item.convertedUrl = URL.createObjectURL(blob);
-        item.convertedSize = blob.size;
-        item.convertedName = `${baseName}.${ext}`;
-        item.convertedWidth = outW;
-        item.convertedHeight = outH;
-        item.status = 'done';
-      } catch (err) {
-        console.error(err);
-        item.status = 'error';
-        item.errorMsg = err?.message || 'Gagal mengonversi foto.';
-      } finally {
-        if (decoded && decoded.revokeAfterLoad) {
-          try {
-            URL.revokeObjectURL(decoded.src);
-          } catch (_) {}
-        }
-      }
-    }
-
-    async function convertAllPhotosInQueue() {
-      if (!appState.photoItems.length) {
-        showToast('Antrean foto masih kosong.', 'warning');
-        return;
-      }
-      const progEl = document.getElementById('photoBatchProgressText');
-      if (progEl) {
-        progEl.classList.remove('hidden');
-        progEl.textContent = `Memproses 0 / ${appState.photoItems.length} foto...`;
-      }
-
-      for (let i = 0; i < appState.photoItems.length; i++) {
-        if (progEl) {
-          progEl.textContent = `Memproses ${i + 1} / ${appState.photoItems.length} foto...`;
-        }
-        await convertSinglePhotoItem(appState.photoItems[i]);
-        renderPhotoConverterList();
-      }
-
-      if (progEl) {
-        progEl.textContent = `Selesai memproses ${appState.photoItems.length} foto.`;
-        setTimeout(() => progEl.classList.add('hidden'), 2500);
-      }
-      showToast('Konversi foto selesai!', 'success');
-    }
-
-    function handlePhotoSettingsChange() {
-      updatePhotoQualityLabel();
-      if (appState.photoItems.length > 0) {
-        convertAllPhotosInQueue();
-      }
-    }
-
-    function downloadSingleConvertedPhoto(itemId) {
-      const item = appState.photoItems.find((p) => p.id === itemId);
-      if (!item || !item.convertedBlob) return;
-      triggerBlobDownload(item.convertedBlob, item.convertedName);
-      addToSessionHistory(
-        `Converter Foto (${item.convertedName})`,
-        `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`,
-        item.convertedBlob,
-        item.convertedName
-      );
-      showToast(`Mengunduh ${item.convertedName}`, 'success');
-    }
-
-    function downloadAllConvertedPhotos() {
-      const readyItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
-      if (!readyItems.length) {
-        showToast('Belum ada hasil konversi foto yang siap diunduh.', 'warning');
-        return;
-      }
-      readyItems.forEach((item, idx) => {
-        setTimeout(() => {
-          triggerBlobDownload(item.convertedBlob, item.convertedName);
-        }, idx * 220);
-      });
-      showToast(`Mengunduh ${readyItems.length} file hasil konversi...`, 'success');
-    }
-
-    function removePhotoItem(itemId) {
-      const idx = appState.photoItems.findIndex((p) => p.id === itemId);
-      if (idx === -1) return;
-      const item = appState.photoItems[idx];
-      if (item.convertedUrl) {
-        try {
-          URL.revokeObjectURL(item.convertedUrl);
-        } catch (_) {}
-      }
-      appState.photoItems.splice(idx, 1);
-      renderPhotoConverterList();
-    }
-
-    function clearPhotoConverterList() {
-      appState.photoItems.forEach((item) => {
-        if (item.convertedUrl) {
-          try {
-            URL.revokeObjectURL(item.convertedUrl);
-          } catch (_) {}
-        }
-      });
-      appState.photoItems = [];
-      renderPhotoConverterList();
-      showToast('Daftar foto dibersihkan.', 'info');
-    }
-
-    function renderPhotoConverterList() {
-      const container = document.getElementById('photoConverterList');
-      const badge = document.getElementById('photoSummaryBadge');
-      const dlAllBtn = document.getElementById('btnDownloadAllPhotos');
-      const savingsEl = document.getElementById('photoTotalSavingsSummary');
-
-      if (badge) {
-        badge.textContent = `${appState.photoItems.length} Foto`;
-      }
-
-      const doneItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
-      if (dlAllBtn) {
-        dlAllBtn.disabled = doneItems.length === 0;
-      }
-
-      if (savingsEl) {
-        if (doneItems.length > 0) {
-          const totalOrig = doneItems.reduce((acc, p) => acc + (p.originalSize || 0), 0);
-          const totalNew = doneItems.reduce((acc, p) => acc + (p.convertedSize || 0), 0);
-          const diffPct = totalOrig > 0 ? Math.round(((totalNew - totalOrig) / totalOrig) * 100) : 0;
-          savingsEl.textContent = `Total: ${formatFileSizeBytes(totalOrig)} → ${formatFileSizeBytes(totalNew)} (${diffPct <= 0 ? diffPct + '%' : '+' + diffPct + '%'})`;
-        } else {
-          savingsEl.textContent = '';
-        }
-      }
-
-      if (!container) return;
-
-      if (!appState.photoItems.length) {
-        container.innerHTML = `
-          <div class="col-span-full py-12 text-center border-2 border-dashed border-slate-200 rounded-xl">
-            <p class="text-sm font-semibold text-slate-700">Belum ada foto di antrean converter</p>
-            <p class="text-xs text-slate-500 mt-1">Unggah atau seret file HEIC, HEIF, JPG, PNG, atau WEBP untuk memulai.</p>
-          </div>
-        `;
-        return;
-      }
-
-      container.innerHTML = appState.photoItems
-        .map((item) => {
-          const thumbSrc = item.convertedUrl || item.previewSrc || '';
-          const diffPct =
-            item.status === 'done' && item.originalSize > 0
-              ? Math.round(((item.convertedSize - item.originalSize) / item.originalSize) * 100)
-              : null;
-
-          return `
-            <div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3">
-              <div class="space-y-3">
-                <div class="flex items-start gap-3">
-                  <div
-                    class="w-16 h-16 rounded-xl overflow-hidden bg-white border border-slate-200 shrink-0 flex items-center justify-center checkerboard ${thumbSrc ? 'cursor-pointer' : ''}"
-                    ${thumbSrc ? `onclick="openPreviewModal('${escapeHtml(item.convertedName || item.originalName)}', '${formatFileSizeBytes(item.originalSize)}${item.status === 'done' ? ' → ' + formatFileSizeBytes(item.convertedSize) : ''}', '${thumbSrc}')"` : ''}
-                  >
-                    ${
-                      thumbSrc
-                        ? `<img src="${thumbSrc}" alt="${escapeHtml(item.originalName)}" class="w-full h-full object-cover" />`
-                        : `<span class="text-[11px] font-bold text-slate-400">NO IMG</span>`
-                    }
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${item.isHeic ? 'bg-violet-100 text-violet-700' : 'bg-slate-200 text-slate-700'}">
-                        ${item.isHeic ? 'HEIC/HEIF' : (item.originalName.split('.').pop() || 'IMG')}
-                      </span>
-                      ${
-                        item.status === 'done'
-                          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700">Selesai</span>`
-                          : item.status === 'processing'
-                          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700">Memproses</span>`
-                          : item.status === 'error'
-                          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700">Gagal</span>`
-                          : `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">Menunggu</span>`
-                      }
-                    </div>
-                    <p class="text-xs font-bold text-slate-900 truncate mt-1" title="${escapeHtml(item.originalName)}">${escapeHtml(item.originalName)}</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">
-                      Asli: <strong class="text-slate-700">${formatFileSizeBytes(item.originalSize)}</strong>
-                      ${
-                        item.status === 'done'
-                          ? ` → Hasil: <strong class="text-indigo-700">${formatFileSizeBytes(item.convertedSize)}</strong> (${diffPct <= 0 ? diffPct + '%' : '+' + diffPct + '%'})`
-                          : ''
-                      }
-                    </p>
-                    ${
-                      item.status === 'done' && item.convertedWidth
-                        ? `<p class="text-[11px] text-slate-400">${item.convertedWidth}×${item.convertedHeight}px • ${escapeHtml(item.convertedName)}</p>`
-                        : ''
-                    }
-                    ${
-                      item.status === 'error'
-                        ? `<p class="text-[11px] text-rose-600 mt-1">${escapeHtml(item.errorMsg)}</p>`
-                        : ''
-                    }
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
-            <button
-              type="button"
-              onclick="removePhotoItem('${item.id}')"
-              class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 transition"
-            >
-              Hapus
-            </button>
-            <button
-              type="button"
-              onclick="downloadSingleConvertedPhoto('${item.id}')"
-              ${item.status !== 'done' ? 'disabled' : ''}
-              class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold transition"
-            >
-              Unduh
-            </button>
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-}
-
-// -----------------------------------------------------------------------
-// TAB 3: CONVERTER DOKUMEN / PDF
-// -----------------------------------------------------------------------
-function selectConverterTool(tool) {
-  appState.activeConverterTool = tool;
-  document.querySelectorAll('.conv-tool-btn').forEach((btn) => {
-    const active = btn.dataset.tool === tool;
-    btn.className = active
-      ? 'cute-btn-press conv-tool-btn p-4 rounded-3xl border-2 border-pink-500 bg-pink-50/80 text-left transition'
-      : 'cute-btn-press conv-tool-btn p-4 rounded-3xl border-2 border-amber-200 hover:border-pink-300 bg-white text-left transition';
-  });
-
-  document.getElementById('toolPdfToImg')?.classList.toggle('hidden', tool !== 'pdf-to-img');
-  document.getElementById('toolImgToPdf')?.classList.toggle('hidden', tool !== 'img-to-pdf');
-  document.getElementById('toolTextToPdf')?.classList.toggle('hidden', tool !== 'text-to-pdf');
-  document.getElementById('toolMergePdf')?.classList.toggle('hidden', tool !== 'merge-pdf');
-
-  if (tool === 'text-to-pdf') {
-    updateTextPdfPreview();
-  }
-}
-
-function getFormattedTextPdfContent() {
-  const rawBody = document.getElementById('textPdfBody')?.value || '';
-  const stripHtml = document.getElementById('textPdfStripHtml')?.checked;
-  if (!stripHtml) return rawBody;
-
-  const tempDiv = document.createElement('div');
-  tempDiv.innerHTML = rawBody
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n');
-  return (tempDiv.textContent || tempDiv.innerText || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function updateTextPdfPreview() {
-  const box = document.getElementById('textPdfPreviewBox');
-  if (!box) return;
-
-  const title = (document.getElementById('textPdfTitle')?.value || '').trim();
-  const fontSize = parseInt(document.getElementById('textPdfFontSize')?.value || '12', 10) || 12;
-  const align = document.getElementById('textPdfAlign')?.value || 'left';
-  const bodyText = getFormattedTextPdfContent();
-
-  box.style.fontSize = `${fontSize}px`;
-  box.style.textAlign = align;
-
-  const titleHtml = title
-    ? `<div style="font-size:${Math.round(fontSize * 1.35)}px;font-weight:700;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;color:#0f172a;">${escapeHtml(title)}</div>`
-    : '';
-  const bodyHtml = bodyText
-    ? escapeHtml(bodyText)
-    : `<span style="color:#94a3b8;font-style:italic;">Pratinjau isi dokumen akan muncul di sini...</span>`;
-
-  box.innerHTML = `${titleHtml}<div>${bodyHtml}</div>`;
-}
-
-async function exportTextToPdf() {
-  if (!window.jspdf) {
-    showToast('Library jsPDF belum siap.', 'error');
-    return;
-  }
-
-  const title = (document.getElementById('textPdfTitle')?.value || '').trim();
-  const fontSize = parseInt(document.getElementById('textPdfFontSize')?.value || '12', 10) || 12;
-  const align = document.getElementById('textPdfAlign')?.value || 'left';
-  const bodyText = getFormattedTextPdfContent();
-  const filename = sanitizeFilename(document.getElementById('textPdfFilename')?.value, 'dokumen-teks') + '.pdf';
-
-  if (!title && !bodyText) {
-    showToast('Masukkan judul atau isi teks terlebih dahulu.', 'warning');
-    return;
-  }
-
-  setLoading(true, 'Membuat PDF dari teks...', filename);
-  try {
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
-    const marginX = 18;
-    const marginTop = 20;
-    const marginBottom = 20;
-    const maxWidth = pageW - marginX * 2;
-
-    let cursorY = marginTop;
-
-    if (title) {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(Math.round(fontSize * 1.35));
-      pdf.setTextColor(15, 23, 42);
-      const titleLines = pdf.splitTextToSize(title, maxWidth);
-      const titleLineHeight = Math.round(fontSize * 1.35) * 0.45;
-      pdf.text(titleLines, marginX, cursorY);
-      cursorY += titleLines.length * titleLineHeight + 6;
-    }
-
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(fontSize);
-    pdf.setTextColor(30, 41, 59);
-    const lineHeightMm = fontSize * 0.46;
-    const xPos = align === 'center' ? pageW / 2 : align === 'right' ? pageW - marginX : marginX;
-
-    const paragraphs = bodyText.split('\n');
-    for (const para of paragraphs) {
-      const wrapped = para.length ? pdf.splitTextToSize(para, maxWidth) : [''];
-      for (const line of wrapped) {
-        if (cursorY + lineHeightMm > pageH - marginBottom) {
-          pdf.addPage('a4', 'portrait');
-          cursorY = marginTop;
-        }
-        pdf.text(line, xPos, cursorY, { align });
-        cursorY += lineHeightMm;
-      }
-    }
-
-    const blob = pdf.output('blob');
-    triggerBlobDownload(blob, filename);
-    addToSessionHistory('Teks ke PDF', title || 'Dokumen Teks', blob, filename);
-    showToast(`Berhasil mengunduh ${filename}`, 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal membuat PDF dari teks.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
-
-async function handlePdfToImagesFile(event) {
-  const file = event.target.files?.[0];
-  event.target.value = '';
-  if (!file) return;
-  if (!window.pdfjsLib) {
-    showToast('Library pdf.js belum siap.', 'error');
-    return;
-  }
-
-  setLoading(true, 'Membaca file PDF...', file.name);
-  try {
-    const buffer = await file.arrayBuffer();
-    const loadingTask = window.pdfjsLib.getDocument({ data: buffer });
-    appState.currentPdfDoc = await loadingTask.promise;
-    appState.currentPdfName = sanitizeFilename(file.name.replace(/\.pdf$/i, ''), 'halaman-pdf');
-    await renderAllPdfPagesToImages();
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal membaca file PDF.', 'error');
-    setLoading(false);
-  }
-}
-
-async function reRenderPdfToImagesIfLoaded() {
-  if (!appState.currentPdfDoc) return;
-  await renderAllPdfPagesToImages();
-}
-
-async function renderAllPdfPagesToImages() {
-  const pdfDoc = appState.currentPdfDoc;
-  if (!pdfDoc) return;
-
-  const mime = document.getElementById('pdfImgFormat')?.value || 'image/jpeg';
-  const scale = parseFloat(document.getElementById('pdfImgScale')?.value || '2') || 2;
-  const ext = getMimeExtension(mime);
-  const container = document.getElementById('pdfToImgResults');
-  const dlAllBtn = document.getElementById('btnDownloadAllPdfImages');
-
-  setLoading(true, 'Merender halaman PDF ke gambar...', `${pdfDoc.numPages} halaman`);
-  try {
-    const rendered = [];
-    for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
-      setLoading(true, 'Merender halaman PDF ke gambar...', `Halaman ${pageNum} dari ${pdfDoc.numPages}`);
-      const page = await pdfDoc.getPage(pageNum);
-      const viewport = page.getViewport({ scale });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.floor(viewport.width));
-      canvas.height = Math.max(1, Math.floor(viewport.height));
-      const ctx = canvas.getContext('2d');
-      if (mime === 'image/jpeg') {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      const dataUrl = mime === 'image/png' ? canvas.toDataURL(mime) : canvas.toDataURL(mime, 0.9);
-      rendered.push({
-        pageNum,
-        dataUrl,
-        ext,
-        filename: `${appState.currentPdfName}-hal-${pageNum}.${ext}`
-      });
-    }
-
-    appState.renderedPdfImages = rendered;
-    if (dlAllBtn) dlAllBtn.disabled = rendered.length === 0;
-
-    if (container) {
-      container.innerHTML = rendered
-        .map(
-          (item) => `
-          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col justify-between gap-3">
-            <div>
-              <div class="aspect-[3/4] rounded-lg overflow-hidden bg-white border border-slate-200 mb-2 cursor-pointer" onclick="openPreviewModal('Halaman ${item.pageNum}', '${escapeHtml(item.filename)}', '${item.dataUrl}')">
-                <img src="${item.dataUrl}" alt="Halaman ${item.pageNum}" class="w-full h-full object-contain" />
-              </div>
-              <p class="text-xs font-bold text-slate-900">Halaman ${item.pageNum}</p>
-              <p class="text-[11px] text-slate-500 font-mono truncate">${escapeHtml(item.filename)}</p>
-            </div>
-            <button
-              type="button"
-              onclick="downloadSingleRenderedPdfImage(${item.pageNum})"
-              class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
-            >
-              Unduh ${ext.toUpperCase()}
-            </button>
-          </div>
-        `
-        )
-        .join('');
-    }
-    showToast(`${rendered.length} halaman PDF berhasil dirender.`, 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal merender halaman PDF.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
 
 function dataUrlToBlob(dataUrl) {
   const parts = String(dataUrl || '').split(',');
@@ -3651,246 +2991,815 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
-function downloadSingleRenderedPdfImage(pageNum) {
-  const item = appState.renderedPdfImages.find((r) => r.pageNum === pageNum);
-  if (!item) return;
-  const blob = dataUrlToBlob(item.dataUrl);
-  triggerBlobDownload(blob, item.filename);
-  addToSessionHistory(`PDF ke ${item.ext.toUpperCase()}`, `Halaman ${item.pageNum}`, blob, item.filename);
-}
-
-function downloadAllRenderedPdfImages() {
-  if (!appState.renderedPdfImages.length) {
-    showToast('Belum ada gambar PDF untuk diunduh.', 'warning');
-    return;
-  }
-  appState.renderedPdfImages.forEach((item, idx) => {
-    setTimeout(() => {
-      const blob = dataUrlToBlob(item.dataUrl);
-      triggerBlobDownload(blob, item.filename);
-    }, idx * 200);
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memuat gambar.'));
+    img.src = src;
   });
-  showToast(`Mengunduh ${appState.renderedPdfImages.length} gambar halaman PDF...`, 'success');
 }
 
-async function handleConvImagesUpload(event) {
+function formatFileSizeBytes(bytes) {
+  const num = Number(bytes) || 0;
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function isHeicFile(file) {
+  if (!file) return false;
+  const type = String(file.type || '').toLowerCase();
+  const name = String(file.name || '').toLowerCase();
+  return type.includes('heic') || type.includes('heif') || /\.(heic|heif)$/i.test(name);
+}
+
+function getExtensionFromMime(mime) {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+function updatePhotoQualityLabel() {
+  const slider = document.getElementById('photoQualitySlider');
+  const label = document.getElementById('photoQualityValue');
+  const fmt = document.getElementById('photoTargetFormat')?.value;
+  const pngHint = document.getElementById('photoPngQualityHint');
+
+  if (slider && label) {
+    label.textContent = `${slider.value}%`;
+  }
+  if (pngHint) {
+    pngHint.classList.toggle('hidden', fmt !== 'image/png');
+  }
+}
+
+function handlePhotoSettingsChange() {
+  updatePhotoQualityLabel();
+  if (appState.photoItems.length > 0) {
+    convertAllPhotosInQueue();
+  }
+}
+
+function handlePhotoDragOver(event) {
+  event.preventDefault();
+  document.getElementById('photoDropzone')?.classList.add('border-pink-500', 'bg-pink-50/40');
+}
+
+function handlePhotoDragLeave(event) {
+  event.preventDefault();
+  document.getElementById('photoDropzone')?.classList.remove('border-pink-500', 'bg-pink-50/40');
+}
+
+async function handlePhotoDrop(event) {
+  event.preventDefault();
+  handlePhotoDragLeave(event);
+  const files = Array.from(event.dataTransfer?.files || []);
+  if (files.length) {
+    await enqueuePhotoFiles(files);
+  }
+}
+
+async function handlePhotoConverterUpload(event) {
   const files = Array.from(event.target.files || []);
   event.target.value = '';
-  if (!files.length) return;
+  if (files.length) {
+    await enqueuePhotoFiles(files);
+  }
+}
 
-  setLoading(true, 'Memuat gambar ke daftar...', `${files.length} file`);
+async function enqueuePhotoFiles(files) {
+  const validFiles = files.filter((f) => {
+    const t = String(f.type || '').toLowerCase();
+    return t.startsWith('image/') || isHeicFile(f);
+  });
+
+  if (!validFiles.length) {
+    showToast('Pilih file foto yang valid (HEIC, HEIF, JPG, PNG, WEBP, dll.).', 'warning');
+    return;
+  }
+
+  setLoading(true, 'Memuat foto ke antrean...', `${validFiles.length} file`);
   try {
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) continue;
-      const dataUrl = await readFileAsDataUrl(file);
-      appState.convImages.push({
-        id: 'cimg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-        name: file.name,
-        dataUrl
+    for (const file of validFiles) {
+      const heic = isHeicFile(file);
+      let previewSrc = '';
+      if (!heic) {
+        try {
+          previewSrc = await readFileAsDataUrl(file);
+        } catch (_) {
+          previewSrc = '';
+        }
+      }
+
+      appState.photoItems.push({
+        id: 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        originalFile: file,
+        originalName: file.name || 'foto',
+        originalSize: file.size || 0,
+        originalType: file.type || (heic ? 'image/heic' : 'image/*'),
+        isHeic: heic,
+        previewSrc,
+        status: 'queued',
+        errorMsg: '',
+        convertedBlob: null,
+        convertedUrl: '',
+        convertedSize: 0,
+        convertedName: '',
+        convertedWidth: 0,
+        convertedHeight: 0
       });
     }
-    renderConvImagesList();
-    showToast('Gambar ditambahkan ke daftar konversi.', 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal memuat gambar.', 'error');
+
+    renderPhotoConverterList();
+    await convertAllPhotosInQueue();
   } finally {
     setLoading(false);
   }
 }
 
-function renderConvImagesList() {
-  const container = document.getElementById('convImgList');
+async function decodePhotoToImageSource(item) {
+  if (item.isHeic) {
+    if (typeof window.heic2any !== 'function') {
+      throw new Error('Decoder HEIC (heic2any) belum siap. Coba muat ulang halaman.');
+    }
+    const decoded = await window.heic2any({
+      blob: item.originalFile,
+      toType: 'image/jpeg',
+      quality: 0.92
+    });
+    const decodedBlob = Array.isArray(decoded) ? decoded[0] : decoded;
+    if (!decodedBlob) {
+      throw new Error('Gagal mendekode file HEIC/HEIF.');
+    }
+    const objUrl = URL.createObjectURL(decodedBlob);
+    try {
+      const img = await loadImageElement(objUrl);
+      if (!item.previewSrc) {
+        item.previewSrc = objUrl;
+      } else {
+        setTimeout(() => {
+          try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        }, 1000);
+      }
+      return img;
+    } catch (err) {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      throw err;
+    }
+  }
+
+  const src = item.previewSrc || (await readFileAsDataUrl(item.originalFile));
+  if (!item.previewSrc) item.previewSrc = src;
+  return await loadImageElement(src);
+}
+
+async function convertSinglePhotoItem(item, targetMime, maxWidth, qualityPct, targetMaxKb) {
+  const img = await decodePhotoToImageSource(item);
+  let natW = img.naturalWidth || img.width || 800;
+  let natH = img.naturalHeight || img.height || 600;
+
+  if (maxWidth > 0 && natW > maxWidth) {
+    const scale = maxWidth / natW;
+    natW = Math.max(1, Math.round(natW * scale));
+    natH = Math.max(1, Math.round(natH * scale));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = natW;
+  canvas.height = natH;
+  const ctx = canvas.getContext('2d');
+  if (targetMime === 'image/jpeg') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, natW, natH);
+  }
+  ctx.drawImage(img, 0, 0, natW, natH);
+
+  const canvasToBlob = (mime, q) =>
+    new Promise((resolve) => {
+      canvas.toBlob((b) => resolve(b), mime, q);
+    });
+
+  let q = Math.min(1, Math.max(0.1, qualityPct / 100));
+  let blob = await canvasToBlob(targetMime, targetMime === 'image/png' ? undefined : q);
+
+  if (blob && targetMaxKb > 0 && targetMime !== 'image/png') {
+    const maxBytes = targetMaxKb * 1024;
+    let low = 0.12;
+    let high = q;
+    let bestBlob = blob;
+
+    for (let iter = 0; iter < 6 && bestBlob.size > maxBytes; iter++) {
+      const mid = (low + high) / 2;
+      const candidate = await canvasToBlob(targetMime, mid);
+      if (!candidate) break;
+      if (candidate.size <= maxBytes) {
+        bestBlob = candidate;
+        low = mid;
+      } else {
+        bestBlob = candidate;
+        high = mid;
+      }
+    }
+    blob = bestBlob;
+  }
+
+  if (!blob) {
+    throw new Error('Gagal membuat file hasil konversi.');
+  }
+
+  if (item.convertedUrl) {
+    try { URL.revokeObjectURL(item.convertedUrl); } catch (_) {}
+  }
+
+  const ext = getExtensionFromMime(targetMime);
+  const baseName = sanitizeFilename(String(item.originalName || 'foto').replace(/\.[^/.]+$/, ''), 'foto');
+
+  item.convertedBlob = blob;
+  item.convertedUrl = URL.createObjectURL(blob);
+  item.convertedSize = blob.size;
+  item.convertedName = `${baseName}.${ext}`;
+  item.convertedWidth = natW;
+  item.convertedHeight = natH;
+  item.status = 'done';
+  item.errorMsg = '';
+}
+
+async function convertAllPhotosInQueue() {
+  if (!appState.photoItems.length) {
+    renderPhotoConverterList();
+    return;
+  }
+
+  const targetMime = document.getElementById('photoTargetFormat')?.value || 'image/jpeg';
+  const maxWidth = parseInt(document.getElementById('photoMaxWidth')?.value || '0', 10);
+  const qualityPct = parseInt(document.getElementById('photoQualitySlider')?.value || '85', 10);
+  const rawMaxKb = parseFloat(document.getElementById('photoTargetMaxKb')?.value || '0');
+  const targetMaxKb = Number.isFinite(rawMaxKb) && rawMaxKb > 0 ? rawMaxKb : 0;
+
+  const progEl = document.getElementById('photoBatchProgressText');
+  if (progEl) {
+    progEl.classList.remove('hidden');
+  }
+
+  for (let i = 0; i < appState.photoItems.length; i++) {
+    const item = appState.photoItems[i];
+    if (progEl) {
+      progEl.textContent = `Memproses foto ${i + 1} dari ${appState.photoItems.length}: ${item.originalName}...`;
+    }
+    try {
+      await convertSinglePhotoItem(item, targetMime, maxWidth, qualityPct, targetMaxKb);
+    } catch (err) {
+      console.error(err);
+      item.status = 'error';
+      item.errorMsg = err?.message || 'Gagal mengonversi foto.';
+    }
+    renderPhotoConverterList();
+  }
+
+  if (progEl) {
+    progEl.classList.add('hidden');
+    progEl.textContent = '';
+  }
+}
+
+async function downloadAllConvertedPhotos() {
+  const doneItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
+  if (!doneItems.length) {
+    showToast('Belum ada foto hasil konversi untuk diunduh.', 'warning');
+    return;
+  }
+
+  for (let i = 0; i < doneItems.length; i++) {
+    const item = doneItems[i];
+    triggerBlobDownload(item.convertedBlob, item.convertedName || `foto-${i + 1}.jpg`);
+    addToSessionHistory(
+      'Converter Foto',
+      `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`,
+      item.convertedBlob,
+      item.convertedName || `foto-${i + 1}.jpg`
+    );
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  showToast(`Mengunduh ${doneItems.length} file hasil konversi.`, 'success');
+}
+
+function clearPhotoConverterList() {
+  appState.photoItems.forEach((p) => {
+    if (p.convertedUrl) {
+      try { URL.revokeObjectURL(p.convertedUrl); } catch (_) {}
+    }
+  });
+  appState.photoItems = [];
+  renderPhotoConverterList();
+  showToast('Daftar converter foto dibersihkan.', 'info');
+}
+
+function renderPhotoConverterList() {
+  const container = document.getElementById('photoConverterList');
+  const badge = document.getElementById('photoSummaryBadge');
+  const dlAllBtn = document.getElementById('btnDownloadAllPhotos');
+  const summaryEl = document.getElementById('photoTotalSavingsSummary');
+
+  if (badge) {
+    badge.textContent = `${appState.photoItems.length} Foto`;
+  }
   if (!container) return;
 
-  if (!appState.convImages.length) {
+  const doneItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
+  if (dlAllBtn) {
+    dlAllBtn.disabled = doneItems.length === 0;
+  }
+
+  if (summaryEl) {
+    if (doneItems.length > 0) {
+      const totalOrig = doneItems.reduce((acc, item) => acc + (item.originalSize || 0), 0);
+      const totalNew = doneItems.reduce((acc, item) => acc + (item.convertedSize || 0), 0);
+      const diffPct = totalOrig > 0 ? Math.round(((totalNew - totalOrig) / totalOrig) * 100) : 0;
+      const diffLabel = diffPct <= 0 ? `Hemat ${Math.abs(diffPct)}%` : `${diffPct}% lebih besar`;
+      summaryEl.textContent = `Total ${doneItems.length} hasil: ${formatFileSizeBytes(totalOrig)} → ${formatFileSizeBytes(totalNew)} (${diffLabel})`;
+    } else {
+      summaryEl.textContent = '';
+    }
+  }
+
+  if (!appState.photoItems.length) {
     container.innerHTML = `
-      <div class="col-span-full py-10 text-center border-2 border-dashed border-slate-200 rounded-xl">
-        <p class="text-sm font-semibold text-slate-700">Daftar gambar masih kosong</p>
-        <p class="text-xs text-slate-500 mt-1">Klik "Tambah Gambar" untuk memilih file JPG, PNG, atau WebP.</p>
+      <div class="col-span-full py-12 text-center border-2 border-dashed border-amber-200 rounded-2xl bg-amber-50/40">
+        <div class="text-2xl mb-1">🖼️</div>
+        <p class="text-sm font-bold text-slate-700">Belum ada foto di antrean converter</p>
+        <p class="text-xs text-slate-500 mt-1">Unggah atau seret file HEIC, HEIF, JPG, PNG, atau WEBP untuk memulai.</p>
       </div>
     `;
     return;
   }
 
-  container.innerHTML = appState.convImages
-    .map(
-      (img, idx) => `
-      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col justify-between gap-2">
-        <div>
-          <div class="aspect-square rounded-lg overflow-hidden bg-white border border-slate-200 mb-2">
-            <img src="${img.dataUrl}" alt="${escapeHtml(img.name)}" class="w-full h-full object-contain" />
+  container.innerHTML = appState.photoItems
+    .map((item, idx) => {
+      const statusBadge =
+        item.status === 'done'
+          ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">Selesai</span>'
+          : item.status === 'error'
+          ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">Gagal</span>'
+          : '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">Antrean</span>';
+
+      const thumbSrc = item.convertedUrl || item.previewSrc || '';
+      const sizeInfo =
+        item.status === 'done'
+          ? `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`
+          : `${formatFileSizeBytes(item.originalSize)}`;
+
+      return `
+        <div class="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.originalName)}</span>
+              ${statusBadge}
+            </div>
+            <div class="aspect-video rounded-xl overflow-hidden bg-white border border-amber-100 flex items-center justify-center checkerboard mb-2">
+              ${
+                thumbSrc
+                  ? `<img src="${thumbSrc}" alt="${escapeHtml(item.originalName)}" class="w-full h-full object-contain cursor-pointer" onclick="openPreviewModal('${escapeHtml(item.originalName)}', '${escapeHtml(sizeInfo)}', '${thumbSrc}')" />`
+                  : `<span class="text-xs text-slate-400 px-3 text-center">${escapeHtml(item.isHeic ? 'HEIC/HEIF siap dikonversi' : 'Pratinjau belum tersedia')}</span>`
+              }
+            </div>
+            <p class="text-[11px] text-slate-600 font-medium">${escapeHtml(sizeInfo)}</p>
+            ${item.errorMsg ? `<p class="text-[11px] text-rose-600 mt-1">${escapeHtml(item.errorMsg)}</p>` : ''}
           </div>
-          <p class="text-xs font-bold text-slate-900 truncate">#${idx + 1} • ${escapeHtml(img.name)}</p>
-        </div>
-        <div class="flex items-center justify-between pt-1 border-t border-slate-200/80">
-          <div class="flex items-center gap-1">
-            <button type="button" onclick="moveConvImage(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-white border border-slate-300 disabled:opacity-30 text-xs font-semibold">↑</button>
-            <button type="button" onclick="moveConvImage(${idx}, 1)" ${idx === appState.convImages.length - 1 ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-white border border-slate-300 disabled:opacity-30 text-xs font-semibold">↓</button>
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-amber-200/70">
+            ${
+              item.status === 'done' && item.convertedBlob
+                ? `<button type="button" onclick="downloadSingleConvertedPhoto(${idx})" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition">⬇️ Unduh</button>`
+                : `<span class="text-[11px] text-slate-400">Klik Konversi Semua</span>`
+            }
+            <button type="button" onclick="removePhotoItem('${item.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition">Hapus</button>
           </div>
-          <button type="button" onclick="removeConvImage('${img.id}')" class="px-2 py-0.5 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Hapus</button>
         </div>
-      </div>
-    `
-    )
+      `;
+    })
     .join('');
 }
 
-function moveConvImage(index, dir) {
-  const target = index + dir;
-  if (target < 0 || target >= appState.convImages.length) return;
-  const tmp = appState.convImages[index];
-  appState.convImages[index] = appState.convImages[target];
-  appState.convImages[target] = tmp;
-  renderConvImagesList();
-}
-
-function removeConvImage(id) {
-  appState.convImages = appState.convImages.filter((i) => i.id !== id);
-  renderConvImagesList();
-}
-
-function clearConvImages() {
-  appState.convImages = [];
-  renderConvImagesList();
-  showToast('Daftar gambar dikosongkan.', 'info');
-}
-
-async function exportConvImagesToPdf() {
-  if (!appState.convImages.length) {
-    showToast('Tambahkan minimal 1 gambar terlebih dahulu.', 'warning');
-    return;
+function removePhotoItem(id) {
+  const target = appState.photoItems.find((p) => p.id === id);
+  if (target?.convertedUrl) {
+    try {
+      URL.revokeObjectURL(target.convertedUrl);
+    } catch (_) {}
   }
-  const filename = sanitizeFilename(document.getElementById('convImgFilename')?.value, 'gambar-ke-pdf') + '.pdf';
-  const pageSize = document.getElementById('convImgPageSize')?.value || 'a4';
-  const orientation = document.getElementById('convImgOrientation')?.value || 'portrait';
+  appState.photoItems = appState.photoItems.filter((p) => p.id !== id);
+  renderPhotoConverterList();
+}
 
-  setLoading(true, 'Mengonversi gambar ke PDF...', `${appState.convImages.length} gambar`);
-  try {
-    const blob = await buildPdfBlobFromImages(appState.convImages, { pageSize, orientation, margin: 'small' });
-    triggerBlobDownload(blob, filename);
-    addToSessionHistory(`Gambar ke PDF (${appState.convImages.length} gbr.)`, pageSize.toUpperCase(), blob, filename);
-    showToast(`Berhasil mengunduh ${filename}`, 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal mengonversi gambar ke PDF.', 'error');
-  } finally {
-    setLoading(false);
+function downloadSingleConvertedPhoto(index) {
+  const item = appState.photoItems[index];
+  if (!item || !item.convertedBlob) return;
+  const outName = item.convertedName || 'foto-terkonversi.jpg';
+  triggerBlobDownload(item.convertedBlob, outName);
+  addToSessionHistory(
+    'Converter Foto',
+    `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`,
+    item.convertedBlob,
+    outName
+  );
+  showToast(`Mengunduh ${outName}`, 'success');
+}
+
+function updatePhotoQualityLabel() {
+  const slider = document.getElementById('photoQualitySlider');
+  const label = document.getElementById('photoQualityValue');
+  const fmt = document.getElementById('photoTargetFormat')?.value;
+  const pngHint = document.getElementById('photoPngQualityHint');
+
+  if (slider && label) {
+    label.textContent = `${slider.value}%`;
+  }
+  if (pngHint) {
+    pngHint.classList.toggle('hidden', fmt !== 'image/png');
   }
 }
 
-async function handleMergePdfUpload(event) {
+function handlePhotoSettingsChange() {
+  updatePhotoQualityLabel();
+  if (appState.photoItems.length > 0) {
+    convertAllPhotosInQueue();
+  }
+}
+
+function handlePhotoDragOver(event) {
+  event.preventDefault();
+  document.getElementById('photoDropzone')?.classList.add('border-pink-500', 'bg-pink-50/40');
+}
+
+function handlePhotoDragLeave(event) {
+  event.preventDefault();
+  document.getElementById('photoDropzone')?.classList.remove('border-pink-500', 'bg-pink-50/40');
+}
+
+async function handlePhotoDrop(event) {
+  event.preventDefault();
+  handlePhotoDragLeave(event);
+  const files = Array.from(event.dataTransfer?.files || []);
+  if (files.length) {
+    await enqueuePhotoFiles(files);
+  }
+}
+
+async function handlePhotoConverterUpload(event) {
   const files = Array.from(event.target.files || []);
   event.target.value = '';
-  if (!files.length) return;
+  if (files.length) {
+    await enqueuePhotoFiles(files);
+  }
+}
 
-  setLoading(true, 'Memuat file PDF...', `${files.length} file`);
+async function enqueuePhotoFiles(files) {
+  const validFiles = files.filter((f) => {
+    const t = String(f.type || '').toLowerCase();
+    return t.startsWith('image/') || isHeicFile(f);
+  });
+
+  if (!validFiles.length) {
+    showToast('Pilih file foto yang valid (HEIC, HEIF, JPG, PNG, WEBP, dll.).', 'warning');
+    return;
+  }
+
+  setLoading(true, 'Memuat foto ke antrean...', `${validFiles.length} file`);
   try {
-    for (const file of files) {
-      const buffer = await file.arrayBuffer();
-      appState.mergePdfs.push({
-        id: 'mpdf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-        name: file.name,
-        size: file.size,
-        arrayBuffer: buffer
+    for (const file of validFiles) {
+      const heic = isHeicFile(file);
+      let previewSrc = '';
+      if (!heic) {
+        try {
+          previewSrc = await readFileAsDataUrl(file);
+        } catch (_) {
+          previewSrc = '';
+        }
+      }
+
+      appState.photoItems.push({
+        id: 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        originalFile: file,
+        originalName: file.name || 'foto',
+        originalSize: file.size || 0,
+        originalType: file.type || (heic ? 'image/heic' : 'image/*'),
+        isHeic: heic,
+        previewSrc,
+        status: 'queued',
+        errorMsg: '',
+        convertedBlob: null,
+        convertedUrl: '',
+        convertedSize: 0,
+        convertedName: '',
+        convertedWidth: 0,
+        convertedHeight: 0
       });
     }
-    renderMergePdfList();
-    showToast(`${files.length} file PDF ditambahkan.`, 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal memuat file PDF.', 'error');
+
+    renderPhotoConverterList();
+    await convertAllPhotosInQueue();
   } finally {
     setLoading(false);
   }
 }
 
-function renderMergePdfList() {
-  const container = document.getElementById('mergePdfList');
+async function decodePhotoToImageSource(item) {
+  if (item.isHeic) {
+    if (typeof window.heic2any !== 'function') {
+      throw new Error('Decoder HEIC (heic2any) belum siap. Coba muat ulang halaman.');
+    }
+    const decoded = await window.heic2any({
+      blob: item.originalFile,
+      toType: 'image/jpeg',
+      quality: 0.92
+    });
+    const decodedBlob = Array.isArray(decoded) ? decoded[0] : decoded;
+    if (!decodedBlob) {
+      throw new Error('Gagal mendekode file HEIC/HEIF.');
+    }
+    const objUrl = URL.createObjectURL(decodedBlob);
+    try {
+      const img = await loadImageElement(objUrl);
+      if (!item.previewSrc) {
+        item.previewSrc = objUrl;
+      } else {
+        setTimeout(() => {
+          try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        }, 1000);
+      }
+      return img;
+    } catch (err) {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      throw err;
+    }
+  }
+
+  const src = item.previewSrc || (await readFileAsDataUrl(item.originalFile));
+  if (!item.previewSrc) item.previewSrc = src;
+  return await loadImageElement(src);
+}
+
+async function convertSinglePhotoItem(item, targetMime, maxWidth, qualityPct, targetMaxKb) {
+  const img = await decodePhotoToImageSource(item);
+  let natW = img.naturalWidth || img.width || 800;
+  let natH = img.naturalHeight || img.height || 600;
+
+  if (maxWidth > 0 && natW > maxWidth) {
+    const scale = maxWidth / natW;
+    natW = Math.max(1, Math.round(natW * scale));
+    natH = Math.max(1, Math.round(natH * scale));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = natW;
+  canvas.height = natH;
+  const ctx = canvas.getContext('2d');
+  if (targetMime === 'image/jpeg') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, natW, natH);
+  }
+  ctx.drawImage(img, 0, 0, natW, natH);
+
+  const canvasToBlob = (mime, q) =>
+    new Promise((resolve) => {
+      canvas.toBlob((b) => resolve(b), mime, q);
+    });
+
+  let q = Math.min(1, Math.max(0.1, qualityPct / 100));
+  let blob = await canvasToBlob(targetMime, targetMime === 'image/png' ? undefined : q);
+
+  if (blob && targetMaxKb > 0 && targetMime !== 'image/png') {
+    const maxBytes = targetMaxKb * 1024;
+    let low = 0.12;
+    let high = q;
+    let bestBlob = blob;
+
+    for (let iter = 0; iter < 6 && bestBlob.size > maxBytes; iter++) {
+      const mid = (low + high) / 2;
+      const candidate = await canvasToBlob(targetMime, mid);
+      if (!candidate) break;
+      if (candidate.size <= maxBytes) {
+        bestBlob = candidate;
+        low = mid;
+      } else {
+        bestBlob = candidate;
+        high = mid;
+      }
+    }
+    blob = bestBlob;
+  }
+
+  if (!blob) {
+    throw new Error('Gagal membuat file hasil konversi.');
+  }
+
+  if (item.convertedUrl) {
+    try { URL.revokeObjectURL(item.convertedUrl); } catch (_) {}
+  }
+
+  const ext = getExtensionFromMime(targetMime);
+  const baseName = sanitizeFilename(String(item.originalName || 'foto').replace(/\.[^/.]+$/, ''), 'foto');
+
+  item.convertedBlob = blob;
+  item.convertedUrl = URL.createObjectURL(blob);
+  item.convertedSize = blob.size;
+  item.convertedName = `${baseName}.${ext}`;
+  item.convertedWidth = natW;
+  item.convertedHeight = natH;
+  item.status = 'done';
+  item.errorMsg = '';
+}
+
+async function convertAllPhotosInQueue() {
+  if (!appState.photoItems.length) {
+    renderPhotoConverterList();
+    return;
+  }
+
+  const targetMime = document.getElementById('photoTargetFormat')?.value || 'image/jpeg';
+  const maxWidth = parseInt(document.getElementById('photoMaxWidth')?.value || '0', 10);
+  const qualityPct = parseInt(document.getElementById('photoQualitySlider')?.value || '85', 10);
+  const rawMaxKb = parseFloat(document.getElementById('photoTargetMaxKb')?.value || '0');
+  const targetMaxKb = Number.isFinite(rawMaxKb) && rawMaxKb > 0 ? rawMaxKb : 0;
+
+  const progEl = document.getElementById('photoBatchProgressText');
+  if (progEl) {
+    progEl.classList.remove('hidden');
+  }
+
+  for (let i = 0; i < appState.photoItems.length; i++) {
+    const item = appState.photoItems[i];
+    if (progEl) {
+      progEl.textContent = `Memproses foto ${i + 1} dari ${appState.photoItems.length}: ${item.originalName}...`;
+    }
+    try {
+      await convertSinglePhotoItem(item, targetMime, maxWidth, qualityPct, targetMaxKb);
+    } catch (err) {
+      console.error(err);
+      item.status = 'error';
+      item.errorMsg = err?.message || 'Gagal mengonversi foto.';
+    }
+    renderPhotoConverterList();
+  }
+
+  if (progEl) {
+    progEl.classList.add('hidden');
+    progEl.textContent = '';
+  }
+}
+
+async function downloadAllConvertedPhotos() {
+  const doneItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
+  if (!doneItems.length) {
+    showToast('Belum ada foto hasil konversi untuk diunduh.', 'warning');
+    return;
+  }
+
+  for (let i = 0; i < doneItems.length; i++) {
+    const item = doneItems[i];
+    triggerBlobDownload(item.convertedBlob, item.convertedName || `foto-${i + 1}.jpg`);
+    addToSessionHistory(
+      'Converter Foto',
+      `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`,
+      item.convertedBlob,
+      item.convertedName || `foto-${i + 1}.jpg`
+    );
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  showToast(`Mengunduh ${doneItems.length} file hasil konversi.`, 'success');
+}
+
+function clearPhotoConverterList() {
+  appState.photoItems.forEach((p) => {
+    if (p.convertedUrl) {
+      try { URL.revokeObjectURL(p.convertedUrl); } catch (_) {}
+    }
+  });
+  appState.photoItems = [];
+  renderPhotoConverterList();
+  showToast('Daftar converter foto dibersihkan.', 'info');
+}
+
+function renderPhotoConverterList() {
+  const container = document.getElementById('photoConverterList');
+  const badge = document.getElementById('photoSummaryBadge');
+  const dlAllBtn = document.getElementById('btnDownloadAllPhotos');
+  const summaryEl = document.getElementById('photoTotalSavingsSummary');
+
+  if (badge) {
+    badge.textContent = `${appState.photoItems.length} Foto`;
+  }
   if (!container) return;
 
-  if (!appState.mergePdfs.length) {
+  const doneItems = appState.photoItems.filter((p) => p.status === 'done' && p.convertedBlob);
+  if (dlAllBtn) {
+    dlAllBtn.disabled = doneItems.length === 0;
+  }
+
+  if (summaryEl) {
+    if (doneItems.length > 0) {
+      const totalOrig = doneItems.reduce((acc, item) => acc + (item.originalSize || 0), 0);
+      const totalNew = doneItems.reduce((acc, item) => acc + (item.convertedSize || 0), 0);
+      const diffPct = totalOrig > 0 ? Math.round(((totalNew - totalOrig) / totalOrig) * 100) : 0;
+      const diffLabel = diffPct <= 0 ? `Hemat ${Math.abs(diffPct)}%` : `${diffPct}% lebih besar`;
+      summaryEl.textContent = `Total ${doneItems.length} hasil: ${formatFileSizeBytes(totalOrig)} → ${formatFileSizeBytes(totalNew)} (${diffLabel})`;
+    } else {
+      summaryEl.textContent = '';
+    }
+  }
+
+  if (!appState.photoItems.length) {
     container.innerHTML = `
-      <div class="py-10 text-center border-2 border-dashed border-slate-200 rounded-xl">
-        <p class="text-sm font-semibold text-slate-700">Belum ada file PDF untuk digabungkan</p>
-        <p class="text-xs text-slate-500 mt-1">Tambahkan minimal 2 file PDF lalu atur urutannya.</p>
+      <div class="col-span-full py-12 text-center border-2 border-dashed border-amber-200 rounded-2xl bg-amber-50/40">
+        <div class="text-2xl mb-1">🖼️</div>
+        <p class="text-sm font-bold text-slate-700">Belum ada foto di antrean converter</p>
+        <p class="text-xs text-slate-500 mt-1">Unggah atau seret file HEIC, HEIF, JPG, PNG, atau WEBP untuk memulai.</p>
       </div>
     `;
     return;
   }
 
-  container.innerHTML = appState.mergePdfs
-    .map(
-      (pdf, idx) => `
-      <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
-        <div class="min-w-0">
-          <p class="text-xs font-bold text-slate-900 truncate">#${idx + 1} • ${escapeHtml(pdf.name)}</p>
-          <p class="text-[11px] text-slate-500">${formatFileSizeBytes(pdf.size)}</p>
+  container.innerHTML = appState.photoItems
+    .map((item, idx) => {
+      const statusBadge =
+        item.status === 'done'
+          ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">Selesai</span>'
+          : item.status === 'error'
+          ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">Gagal</span>'
+          : '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">Antrean</span>';
+
+      const thumbSrc = item.convertedUrl || item.previewSrc || '';
+      const sizeInfo =
+        item.status === 'done'
+          ? `${formatFileSizeBytes(item.originalSize)} → ${formatFileSizeBytes(item.convertedSize)}`
+          : `${formatFileSizeBytes(item.originalSize)}`;
+
+      return `
+        <div class="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.originalName)}</span>
+              ${statusBadge}
+            </div>
+            <div class="aspect-video rounded-xl overflow-hidden bg-white border border-amber-100 flex items-center justify-center checkerboard mb-2">
+              ${
+                thumbSrc
+                  ? `<img src="${thumbSrc}" alt="${escapeHtml(item.originalName)}" class="w-full h-full object-contain cursor-pointer" onclick="openPreviewModal('${escapeHtml(item.originalName)}', '${escapeHtml(sizeInfo)}', '${thumbSrc}')" />`
+                  : `<span class="text-xs text-slate-400 px-3 text-center">${escapeHtml(item.isHeic ? 'HEIC/HEIF siap dikonversi' : 'Pratinjau belum tersedia')}</span>`
+              }
+            </div>
+            <p class="text-[11px] text-slate-600 font-medium">${escapeHtml(sizeInfo)}</p>
+            ${item.errorMsg ? `<p class="text-[11px] text-rose-600 mt-1">${escapeHtml(item.errorMsg)}</p>` : ''}
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-amber-200/70">
+            ${
+              item.status === 'done' && item.convertedBlob
+                ? `<button type="button" onclick="downloadSingleConvertedPhoto(${idx})" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition">⬇️ Unduh</button>`
+                : `<span class="text-[11px] text-slate-400">Klik Konversi Semua</span>`
+            }
+            <button type="button" onclick="removePhotoItem('${item.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition">Hapus</button>
+          </div>
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-          <button type="button" onclick="moveMergePdf(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="px-2 py-1 rounded bg-white border border-slate-300 disabled:opacity-30 text-xs font-semibold">↑</button>
-          <button type="button" onclick="moveMergePdf(${idx}, 1)" ${idx === appState.mergePdfs.length - 1 ? 'disabled' : ''} class="px-2 py-1 rounded bg-white border border-slate-300 disabled:opacity-30 text-xs font-semibold">↓</button>
-          <button type="button" onclick="removeMergePdf('${pdf.id}')" class="px-2 py-1 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Hapus</button>
-        </div>
-      </div>
-    `
-    )
+      `;
+    })
     .join('');
 }
 
-function moveMergePdf(index, dir) {
-  const target = index + dir;
-  if (target < 0 || target >= appState.mergePdfs.length) return;
-  const tmp = appState.mergePdfs[index];
-  appState.mergePdfs[index] = appState.mergePdfs[target];
-  appState.mergePdfs[target] = tmp;
-  renderMergePdfList();
+function removePhotoItem(id) {
+  const target = appState.photoItems.find((p) => p.id === id);
+  if (target?.convertedUrl) {
+    try {
+      URL.revokeObjectURL(target.convertedUrl);
+    } catch (_) {}
+  }
+  appState.photoItems = appState.photoItems.filter((p) => p.id !== id);
+  renderPhotoConverterList();
 }
 
-function removeMergePdf(id) {
-  appState.mergePdfs = appState.mergePdfs.filter((p) => p.id !== id);
-  renderMergePdfList();
-}
+function updateTextPdfPreview() {
+  const previewBox = document.getElementById('textPdfPreviewBox');
+  if (!previewBox) return;
 
-function clearMergePdfList() {
-  appState.mergePdfs = [];
-  renderMergePdfList();
-  showToast('Daftar file PDF dikosongkan.', 'info');
-}
+  const title = document.getElementById('textPdfTitle')?.value || '';
+  const rawBody = document.getElementById('textPdfBody')?.value || '';
+  const stripHtml = Boolean(document.getElementById('textPdfStripHtml')?.checked);
+  const fontSize = parseInt(document.getElementById('textPdfFontSize')?.value || '12', 10);
+  const align = document.getElementById('textPdfAlign')?.value || 'left';
 
-async function mergePdfFiles() {
-  if (appState.mergePdfs.length < 2) {
-    showToast('Tambahkan minimal 2 file PDF untuk digabungkan.', 'warning');
-    return;
-  }
-  if (!window.PDFLib) {
-    showToast('Library pdf-lib belum siap.', 'error');
-    return;
+  let bodyText = rawBody;
+  if (stripHtml) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = rawBody;
+    bodyText = tmp.textContent || tmp.innerText || '';
   }
 
-  const filename = sanitizeFilename(document.getElementById('mergePdfFilename')?.value, 'pdf-gabungan') + '.pdf';
-  setLoading(true, 'Menggabungkan file PDF...', `${appState.mergePdfs.length} dokumen`);
-  try {
-    const { PDFDocument } = window.PDFLib;
-    const mergedPdf = await PDFDocument.create();
-
-    for (const item of appState.mergePdfs) {
-      const srcDoc = await PDFDocument.load(item.arrayBuffer.slice(0));
-      const copiedPages = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
-      copiedPages.forEach((p) => mergedPdf.addPage(p));
-    }
-
-    const mergedBytes = await mergedPdf.save();
-    const blob = new Blob([mergedBytes], { type: 'application/pdf' });
-    triggerBlobDownload(blob, filename);
-    addToSessionHistory(`Gabung PDF (${appState.mergePdfs.length} file)`, `${mergedPdf.getPageCount()} halaman`, blob, filename);
-    showToast(`Berhasil mengunduh ${filename}`, 'success');
-  } catch (err) {
-    console.error(err);
-    showToast('Gagal menggabungkan file PDF.', 'error');
-  } finally {
-    setLoading(false);
-  }
+  previewBox.style.fontSize = `${Math.max(10, fontSize)}px`;
+  previewBox.style.textAlign = align;
+  previewBox.innerHTML = `
+    ${title ? `<div class="font-bold text-slate-900 pb-2 mb-3 border-b border-slate-200">${escapeHtml(title)}</div>` : ''}
+    <div>${escapeHtml(bodyText)}</div>
+  `;
 }
 
 // Inisialisasi awal saat halaman siap
